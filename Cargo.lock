@@ -11,7 +11,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "anda"
 version = "0.1.0"
-source = "git+https://github.com/argenkiwi/anda#ef213837e1264dc83f6773efb0a0bf31b634380f"
+source = "git+https://github.com/argenkiwi/anda?rev=ef213837e1264dc83f6773efb0a0bf31b634380f#ef213837e1264dc83f6773efb0a0bf31b634380f"
 
 [[package]]
 name = "azk"

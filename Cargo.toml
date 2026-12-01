@@ -7,7 +7,7 @@ license = "MIT"
 description = "A Zettelkasten CLI for coding agents, built as an anda graph."
 
 [dependencies]
-anda = { git = "https://github.com/argenkiwi/anda" }
+anda = { git = "https://github.com/argenkiwi/anda", rev = "ef213837e1264dc83f6773efb0a0bf31b634380f" }
 rand = "0.9"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

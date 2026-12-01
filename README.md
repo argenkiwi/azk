@@ -108,7 +108,7 @@ Both variables are read from the process environment only: azk does not load a `
 `azk` uses the [`anda`](https://github.com/argenkiwi/anda) graph engine:
 
 - **`Node<State, E>`**: each node takes `(State, &mut E)` and returns `(State, Outcome)` where `Outcome` is a node-specific enum. Nodes never name their successors.
-- **`Graph<State, Id, E>`**: `src/main.rs` declares `enum Id` for every node position and `fn node(id: Id) -> Routed<State, E, Id>`, mapping every outcome to `Next::To(next)` or `Next::End` via exhaustive `match` expressions.
+- **`Graph<State, E, Id>`**: `src/main.rs` declares `enum Id` for every node position and `fn node(id: Id) -> Routed<State, E, Id>`, mapping every outcome to `Next::To(next)` or `Next::End` via exhaustive `match` expressions.
 
 Because every router `match` has no wildcard arm, an unwired outcome is a compile error rather than a runtime surprise.
 

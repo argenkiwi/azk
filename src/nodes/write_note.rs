@@ -28,7 +28,11 @@ impl<E: NoteStore + Console> Node<State, E> for WriteNoteNode {
         match env.write(&note) {
             Ok(()) => (state, WriteNoteOutcome::Written),
             Err(e) => {
-                fail(env, &mut state, format!("could not write note {}: {e}", note.id));
+                fail(
+                    env,
+                    &mut state,
+                    format!("could not write note {}: {e}", note.id),
+                );
                 (state, WriteNoteOutcome::Failed)
             }
         }

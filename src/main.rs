@@ -111,9 +111,9 @@ where
             SearchKeywordOutcome::Done => Next::To(Id::SearchEmbed),
             SearchKeywordOutcome::Failed => Next::End,
         }),
-        Id::SearchEmbed => Routed::new(EmbedNode, |EmbedOutcome::Done| {
-            Next::To(Id::SearchSemantic)
-        }),
+        Id::SearchEmbed => {
+            Routed::new(EmbedNode, |EmbedOutcome::Done| Next::To(Id::SearchSemantic))
+        }
         Id::SearchSemantic => Routed::new(SearchSemanticNode, |o| match o {
             SearchSemanticOutcome::Done => Next::To(Id::MergeRank),
             SearchSemanticOutcome::Failed => Next::End,
@@ -631,10 +631,7 @@ mod tests {
 
     #[test]
     fn link_both_ends_must_exist() {
-        for args in [
-            ["link", "a", "zzz", "r"],
-            ["link", "zzz", "b", "r"],
-        ] {
+        for args in [["link", "a", "zzz", "r"], ["link", "zzz", "b", "r"]] {
             let mut env = link_env();
 
             let exit = run(&args, &mut env);
@@ -879,12 +876,7 @@ mod tests {
         let exit = run(&["search"], &mut env);
 
         assert_eq!(exit_code(&exit), ExitCode::FAILURE);
-        assert!(
-            exit.state
-                .usage
-                .unwrap()
-                .starts_with("Usage: azk search")
-        );
+        assert!(exit.state.usage.unwrap().starts_with("Usage: azk search"));
         assert!(env.printed().is_empty());
         assert_eq!(env.eprinted().len(), 1);
     }
