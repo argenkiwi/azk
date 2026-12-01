@@ -1,67 +1,48 @@
-use crate::Node;
-use crate::nodes::{HasLinks, HasNote, print_json};
-use crate::utils::Out;
+use anda::Node;
 use serde_json::json;
-use std::convert::Infallible;
+
+use crate::nodes::print_json;
+use crate::ports::Console;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CreateFinishOutcome {
+    Done,
+}
 
 /// Prints the created note's summary, for `create`. Terminal.
-#[derive(Clone, Debug, Default)]
-pub struct CreateFinish<U> {
-    utils: U,
-}
+pub struct CreateFinishNode;
 
-impl<U> CreateFinish<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Console> Node<State, E> for CreateFinishNode {
+    type Outcome = CreateFinishOutcome;
 
-impl<S, U> Node<S> for CreateFinish<U>
-where
-    S: HasNote + HasLinks + Send,
-    U: Out + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        if let Some(note) = state.note() {
+    fn run(&mut self, state: State, env: &mut E) -> (State, CreateFinishOutcome) {
+        if let Some(note) = &state.note {
             print_json(
-                &self.utils,
+                env,
                 &json!({
                     "id": note.id,
                     "title": note.title,
                     "tags": note.tags,
                     "created": note.created,
-                    "links": state.links(),
+                    "links": state.links,
                 }),
             );
         }
-        Ok(())
+        (state, CreateFinishOutcome::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::model::{Link, Note};
-    use crate::testing::{Fake, note};
+    use crate::env::{ScriptedEnv, note};
+    use crate::model::Link;
 
-    #[derive(Default)]
-    struct State {
-        from_id: Option<String>,
-        links: Vec<Link>,
-        note: Option<Note>,
-    }
-
-    impl_has!(State: links, note);
-
-    #[tokio::test]
-    async fn prints_the_summary_with_caller_form_links() {
-        let fake = Fake::default();
-        let mut state = State {
+    #[test]
+    fn prints_the_summary_with_caller_form_links() {
+        let mut env = ScriptedEnv::default();
+        let state = State {
             note: Some(note("a", "A", "body")),
             links: vec![Link {
                 to_id: "o".into(),
@@ -70,22 +51,23 @@ mod tests {
             ..State::default()
         };
 
-        let Ok(()) = CreateFinish::with_utils(&fake).run(&mut state).await;
+        let (_, outcome) = CreateFinishNode.run(state, &mut env);
 
+        assert_eq!(outcome, CreateFinishOutcome::Done);
         assert_eq!(
-            fake.printed_json(),
+            env.printed_json(),
             json!({"id":"a","title":"A","tags":[],"created":"2026-01-01T00:00:00.000Z",
                    "links":[{"toId":"o","relation":"r"}]})
         );
     }
 
-    #[tokio::test]
-    async fn prints_nothing_without_a_note() {
-        let fake = Fake::default();
-        let mut state = State::default();
+    #[test]
+    fn prints_nothing_without_a_note() {
+        let mut env = ScriptedEnv::default();
 
-        let Ok(()) = CreateFinish::with_utils(&fake).run(&mut state).await;
+        let (_, outcome) = CreateFinishNode.run(State::default(), &mut env);
 
-        assert!(fake.printed().is_empty());
+        assert_eq!(outcome, CreateFinishOutcome::Done);
+        assert!(env.printed().is_empty());
     }
 }

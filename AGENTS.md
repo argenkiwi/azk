@@ -1,35 +1,22 @@
 # Agent instructions
 
-This is an Ambler project: a program built as walks (state machines) of small, tested nodes. The `cargo ambler` command line creates its components and checks its conventions. `cargo ambler help` explains the layout; `cargo ambler help <topic>` goes deeper.
+This is an [`anda`](https://github.com/argenkiwi/anda) project: a CLI built as a single typed graph of small, tested nodes in `src/main.rs`.
 
-- **Create with `cargo ambler`, not by hand.** New nodes, walks and utility modules come from `cargo ambler node`, `cargo ambler walk` and `cargo ambler util`. They write the file, register it and wire what can be wired; you then edit what they generated.
-- **Read before designing.** Run `cargo ambler help node-design` before choosing a node's outcomes, state and utils, `cargo ambler help walk` before wiring nodes together, and `cargo ambler help spec` before writing a spec.
-- **Test first.** A generated node fails its tests with `not yet implemented`. Write the tests, see them fail, then implement `run` without touching the tests again. `cargo ambler help testing` has the rules.
-- **Keep the spec true.** `specs/<walk>.md` describes each walk in plain language. Change it in the same commit as the wiring.
-- **Finish with `cargo ambler check`.** It verifies the conventions, then formatting, lints and tests. The work is not done until it passes.
-- **Leave `src/engine.rs` alone.** It is the same in every Ambler project.
+## Layout
 
-`cargo ambler` is an alias (in `.cargo/config.toml`) for the `xtask` crate, which depends on the `ambler` library from `argenkiwi/ambler-rs` and runs its CLI. Nothing needs installing; cargo builds it on first use.
+- **`src/main.rs`**: Declares `enum Id` (every node position), `fn node<E>(id: Id) -> Routed<State, E, Id>`, `azk_graph()`, `exit_code()`, `main()`, and full-graph tests. `Dispatch` is the entry node.
+- **`src/state.rs`**: Defines `Verb` and the shared `State` struct passed between nodes.
+- **`src/model.rs`**: Defines domain structs (`Note`, `NoteLink`, `Link`, `GraphLink`, `Hit`) and `body_hash`.
+- **`src/ports/`**: Narrow `&mut self` effect traits (`Console`, `Stdin`, `Clock`, `NoteStore`, `Embedder`, `Index`), one trait per file.
+- **`src/env/`**: `SystemEnv` (production I/O in `system.rs`, delegating to `clock.rs`, `embed.rs`, `index.rs`, `notes.rs`) and `ScriptedEnv` (in-memory test double in `scripted.rs`). Only `src/env/` may perform I/O or depend on I/O crates directly.
+- **`src/nodes/`**: One file per node, exporting `<Name>Node` and `<Name>Outcome` from `src/nodes/mod.rs`. Nodes implement `anda::Node<State, E>`, bounding `E` only by the ports they use (or `impl<E> Node<State, E>` for pure nodes).
+- **`src/guides/`**: Help Markdown compiled into the binary and indexed in `GUIDES` in `src/nodes/mod.rs`.
+- **`spec.md`**: Plain-language specification of the graph, usage, exit codes, nodes, and shared state. Update it in the same commit as graph or node changes.
 
-## Where azk departs from what `cargo ambler` generates
+## Conventions
 
-azk has ~30 nodes sharing a handful of side effects, so it replaces Ambler's per-node `Utils`/`SystemUtils`/`MockUtils` with shared capability traits. Generate with `cargo ambler`, then adapt the output as below.
-
-**Nodes** (`cargo ambler node`):
-
-- Delete the generated `Utils` trait and `SystemUtils`. Make the node generic over `U` and bound it on the capability traits it needs from `src/utils/mod.rs` (`Out`, `Stdin`, `Clock`, `NoteStore`, `Embedder`, `Index`), e.g. `U: NoteStore + Out + Sync`. Keep `with_utils(utils: U)`; drop `new()`. A node with no side effects is a plain unit struct.
-- Name a node used by one walk after that walk: `create_input`, `link_validate`, `reindex_next`. Shared nodes (`embed`, `write_note`, `exists_check`, …) keep plain names.
-- State traits live in `src/nodes/mod.rs` and are implemented with `impl_has!(State: id, note, …)`, in walks and in test states alike. A new trait gets a new `impl_has!` arm.
-- A failure the spec treats as a value is an `Outcome` variant: print it with `fail(&self.utils, state, message)`, which writes `{ "error": … }` and records it in `HasError`. Only index failures that must abandon a loop or merge (`search`, `reindex`) return `StoreError`.
-
-**Tests**: replace `MockUtils` with `crate::testing::Fake`, which implements every capability for `&Fake`. Script it with fields (`stdin`, `vector`, `keyword_hits`, `fail_index`, `fail_index_reads`, `fail_notes`, …) and assert on what it recorded (`printed()`, `printed_json()`, `file(id)`, `stored_vector(id)`, `links`). Pass `Node::with_utils(&fake)`.
-
-**Walks** (`cargo ambler walk … --no-runner`):
-
-- One walk per verb. The walk struct is generic over a single `U = System` passed to every node: `new()` for production, `with_utils(&fake)` for the wiring tests, which use `Fake` instead of a `Script`.
-- `run(args: Vec<String>)` is the only entry point; `Error` is `super::UsageError` for verbs that can be invoked badly. A usage message makes `run` return `Err` (exit 1); an `{ "error" }` already printed still returns `Ok` (exit 0).
-- `src/main.rs` dispatches on the verb, so never let `cargo ambler walk` write a runner. Add the verb's arm there, write `src/guides/<verb>.md`, register it in `GUIDES` in `src/nodes/mod.rs`, list it in `src/guides/general.md` and in the README's usage table.
-
-**Utils** (`cargo ambler util`): a new side effect is a method on the closest capability trait in `src/utils/mod.rs` (or a new trait), implemented on `System` in `src/utils/system.rs`, delegating to a module in `src/utils/`, and on `&Fake` in `src/testing.rs` with a scriptable field. Only `src/utils/` may depend on I/O crates.
-
-**Running it**: `cargo run -- <verb>` reads and writes `notes/` and `.azk/` in the current directory, which in this repo is azk's own Zettelkasten. Run it from a scratch directory unless you mean to change those notes.
+- **Errors are outcomes**: `anda::Node::run` is synchronous and infallible. Operational failures print `{ "error": ... }` via `fail(env, &mut state, msg)` and return a failure `Outcome` routed to `Next::End`. Only `Id::Usage` exits `1`; all other terminal outcomes exit `0`.
+- **Reusing nodes**: A node shared across multiple verbs (`EmbedNode`, `WriteNoteNode`, `IndexUpsertNode`, `ExistsCheckNode`, `CreateLinksNode`, `IdArgNode`, `UsageNode`) stays one struct and is bound at separate `Id` variants in `src/main.rs`.
+- **New verbs**: Add a `Verb` variant and `DispatchOutcome` variant, write the verb's nodes, wire them in `src/main.rs`, add `src/guides/<verb>.md` and register it in `GUIDES` in `src/nodes/mod.rs`, list it in `src/guides/general.md` and `README.md`, and update `spec.md`.
+- **Verify**: Finish with `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo fmt --check`.
+- **Running locally**: `cargo run -- <verb>` reads and writes `notes/` and `.azk/` in the current directory, which in this repo is azk's own Zettelkasten. Run it from a scratch directory unless you mean to change those notes.

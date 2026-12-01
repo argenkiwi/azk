@@ -1,77 +1,52 @@
-use crate::Node;
+use anda::Node;
+
 use crate::model::{Note, NoteLink};
-use crate::nodes::{HasEmbedding, HasFields, HasLinks, HasNote};
-use crate::utils::Clock;
-use std::convert::Infallible;
+use crate::ports::Clock;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CreateInitOutcome {
+    Done,
+}
 
 /// Assembles the new note in memory, for `create`: fresh id, matching timestamps, links in
 /// frontmatter form.
 ///
-/// Links are not validated here, unlike the `link` walk: a missing target is a dangling link.
-#[derive(Clone, Debug, Default)]
-pub struct CreateInit<U> {
-    utils: U,
-}
+/// Links are not validated here, unlike `link`: a missing target is a dangling link.
+pub struct CreateInitNode;
 
-impl<U> CreateInit<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Clock> Node<State, E> for CreateInitNode {
+    type Outcome = CreateInitOutcome;
 
-impl<S, U> Node<S> for CreateInit<U>
-where
-    S: HasFields + HasLinks + HasNote + HasEmbedding + Send,
-    U: Clock + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        let id = self.utils.new_id();
-        let now = self.utils.timestamp();
-        let body = state.body().clone().unwrap_or_default();
-        *state.note_mut() = Some(Note {
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, CreateInitOutcome) {
+        let id = env.new_id();
+        let now = env.timestamp();
+        let body = state.body.clone().unwrap_or_default();
+        state.note = Some(Note {
             id: id.clone(),
-            title: state.title().clone().unwrap_or_default(),
-            tags: state.tags().clone().unwrap_or_default(),
+            title: state.title.clone().unwrap_or_default(),
+            tags: state.tags.clone().unwrap_or_default(),
             created: now.clone(),
             updated: now,
-            links: state.links().iter().map(NoteLink::from).collect(),
+            links: state.links.iter().map(NoteLink::from).collect(),
             body: body.clone(),
         });
-        *state.source_id_mut() = Some(id);
-        *state.text_to_embed_mut() = Some(body);
-        Ok(())
+        state.from_id = Some(id);
+        state.text_to_embed = Some(body);
+        (state, CreateInitOutcome::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
+    use crate::env::ScriptedEnv;
     use crate::model::Link;
-    use crate::testing::Fake;
 
-    #[derive(Default)]
-    struct State {
-        title: Option<String>,
-        body: Option<String>,
-        tags: Option<Vec<String>>,
-        from_id: Option<String>,
-        links: Vec<Link>,
-        note: Option<Note>,
-        text_to_embed: Option<String>,
-        embedding: Option<Vec<f32>>,
-    }
-
-    impl_has!(State: fields, links, note, embedding);
-
-    #[tokio::test]
-    async fn assembles_the_note_and_queues_its_body_for_embedding() {
-        let fake = Fake::default();
-        let mut state = State {
+    #[test]
+    fn assembles_the_note_and_queues_its_body_for_embedding() {
+        let mut env = ScriptedEnv::default();
+        let state = State {
             title: Some("T".into()),
             body: Some("B".into()),
             tags: Some(vec!["x".into()]),
@@ -82,8 +57,9 @@ mod tests {
             ..State::default()
         };
 
-        let Ok(()) = CreateInit::with_utils(&fake).run(&mut state).await;
+        let (state, outcome) = CreateInitNode.run(state, &mut env);
 
+        assert_eq!(outcome, CreateInitOutcome::Done);
         let note = state.note.unwrap();
         assert_eq!(note.id, "new1");
         assert_eq!((note.title.as_str(), note.body.as_str()), ("T", "B"));

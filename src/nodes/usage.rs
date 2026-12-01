@@ -1,73 +1,55 @@
-use crate::Node;
-use crate::nodes::HasUsage;
-use crate::utils::Out;
-use std::convert::Infallible;
+use anda::Node;
+
+use crate::ports::Console;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UsageOutcome {
+    Usage,
+}
 
 /// Prints the pending usage message to stderr. Terminal: the process then exits 1.
-///
-/// Shared by every walk that can be invoked badly.
-#[derive(Clone, Debug, Default)]
-pub struct Usage<U> {
-    utils: U,
-}
+pub struct UsageNode;
 
-impl<U> Usage<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Console> Node<State, E> for UsageNode {
+    type Outcome = UsageOutcome;
 
-impl<S, U> Node<S> for Usage<U>
-where
-    S: HasUsage + Send,
-    U: Out + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        if let Some(message) = state.usage() {
-            self.utils.eprint(message);
+    fn run(&mut self, state: State, console: &mut E) -> (State, UsageOutcome) {
+        if let Some(message) = &state.usage {
+            console.error_line(message);
         }
-        Ok(())
+        (state, UsageOutcome::Usage)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::Fake;
+    use crate::env::ScriptedEnv;
 
-    #[derive(Default)]
-    struct State {
-        usage: Option<String>,
-    }
-
-    impl_has!(State: usage);
-
-    #[tokio::test]
-    async fn prints_the_pending_message_to_stderr() {
-        let fake = Fake::default();
-        let mut state = State {
+    #[test]
+    fn prints_the_pending_message_to_stderr() {
+        let mut env = ScriptedEnv::default();
+        let state = State {
             usage: Some("Usage: azk get <id>".into()),
+            ..State::default()
         };
 
-        let Ok(()) = Usage::with_utils(&fake).run(&mut state).await;
+        let (state, outcome) = UsageNode.run(state, &mut env);
 
-        assert_eq!(fake.eprinted(), ["Usage: azk get <id>"]);
-        assert!(fake.printed().is_empty());
-        assert!(state.usage.is_some(), "kept so the run exits 1");
+        assert_eq!(outcome, UsageOutcome::Usage);
+        assert_eq!(env.eprinted(), ["Usage: azk get <id>"]);
+        assert!(env.printed().is_empty());
+        assert!(state.usage.is_some());
     }
 
-    #[tokio::test]
-    async fn prints_nothing_without_a_message() {
-        let fake = Fake::default();
-        let mut state = State::default();
+    #[test]
+    fn prints_nothing_without_a_message() {
+        let mut env = ScriptedEnv::default();
 
-        let Ok(()) = Usage::with_utils(&fake).run(&mut state).await;
+        let (_, outcome) = UsageNode.run(State::default(), &mut env);
 
-        assert!(fake.eprinted().is_empty());
+        assert_eq!(outcome, UsageOutcome::Usage);
+        assert!(env.eprinted().is_empty());
     }
 }

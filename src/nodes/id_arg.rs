@@ -1,10 +1,10 @@
-use crate::Node;
-use crate::nodes::{HasArgs, HasId, HasUsage, HasVerb};
-use std::convert::Infallible;
+use anda::Node;
 
-/// Where [`IdArg`] leaves the walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+use crate::state::State;
+
+/// Where [`IdArgNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IdArgOutcome {
     /// An id was given and is now in the state.
     Given,
     /// No id; the usage message is queued.
@@ -13,14 +13,14 @@ pub enum Outcome {
 
 /// Reads a note id from the first argument.
 ///
-/// Shared by `get`, `update` and `delete`: the default usage line is built from the verb the walk
-/// seeded, and a walk with other needs (like `update`'s stdin) supplies its own.
+/// Shared by `get`, `update` and `delete`: the default usage line is built from the verb
+/// `Dispatch` recorded, and a position with other needs (like `update`'s stdin) supplies its own.
 #[derive(Clone, Debug, Default)]
-pub struct IdArg {
+pub struct IdArgNode {
     usage: Option<String>,
 }
 
-impl IdArg {
+impl IdArgNode {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -34,26 +34,22 @@ impl IdArg {
     }
 }
 
-impl<S> Node<S> for IdArg
-where
-    S: HasArgs + HasVerb + HasId + HasUsage + Send,
-{
-    type Outcome = Outcome;
-    type Error = Infallible;
+impl<E> Node<State, E> for IdArgNode {
+    type Outcome = IdArgOutcome;
 
-    async fn run(&self, state: &mut S) -> Result<Outcome, Infallible> {
-        match state.args().first().cloned() {
+    fn run(&mut self, mut state: State, _: &mut E) -> (State, IdArgOutcome) {
+        match state.args.first().cloned() {
             Some(id) => {
-                *state.id_mut() = Some(id);
-                Ok(Outcome::Given)
+                state.id = Some(id);
+                (state, IdArgOutcome::Given)
             }
             None => {
                 let usage = self
                     .usage
                     .clone()
-                    .unwrap_or_else(|| format!("Usage: azk {} <id>", state.verb()));
-                *state.usage_mut() = Some(usage);
-                Ok(Outcome::Missing)
+                    .unwrap_or_else(|| format!("Usage: azk {} <id>", state.verb.as_str()));
+                state.usage = Some(usage);
+                (state, IdArgOutcome::Missing)
             }
         }
     }
@@ -62,51 +58,41 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
+    use crate::state::Verb;
 
-    #[derive(Default)]
-    struct State {
-        args: Vec<String>,
-        verb: String,
-        id: Option<String>,
-        usage: Option<String>,
-    }
-
-    impl_has!(State: args, verb, id, usage);
-
-    async fn id_arg(node: IdArg, args: &[&str]) -> (Outcome, State) {
-        let mut state = State {
+    fn id_arg(mut node: IdArgNode, args: &[&str]) -> (IdArgOutcome, State) {
+        let state = State {
             args: args.iter().map(|a| (*a).to_string()).collect(),
-            verb: "get".into(),
+            verb: Verb::Get,
             ..State::default()
         };
-        let Ok(outcome) = node.run(&mut state).await;
+        let (state, outcome) = node.run(state, &mut ());
         (outcome, state)
     }
 
-    #[tokio::test]
-    async fn reads_the_id_when_given() {
-        let (outcome, state) = id_arg(IdArg::new(), &["a", "extra"]).await;
+    #[test]
+    fn reads_the_id_when_given() {
+        let (outcome, state) = id_arg(IdArgNode::new(), &["a", "extra"]);
 
-        assert_eq!(outcome, Outcome::Given);
+        assert_eq!(outcome, IdArgOutcome::Given);
         assert_eq!(state.id.as_deref(), Some("a"));
         assert_eq!(state.usage, None);
     }
 
-    #[tokio::test]
-    async fn queues_usage_built_from_the_verb_when_missing() {
-        let (outcome, state) = id_arg(IdArg::new(), &[]).await;
+    #[test]
+    fn queues_usage_built_from_the_verb_when_missing() {
+        let (outcome, state) = id_arg(IdArgNode::new(), &[]);
 
-        assert_eq!(outcome, Outcome::Missing);
+        assert_eq!(outcome, IdArgOutcome::Missing);
         assert_eq!(state.usage.as_deref(), Some("Usage: azk get <id>"));
         assert_eq!(state.id, None);
     }
 
-    #[tokio::test]
-    async fn queues_the_supplied_usage_when_missing() {
-        let (outcome, state) = id_arg(IdArg::with_usage("custom"), &[]).await;
+    #[test]
+    fn queues_the_supplied_usage_when_missing() {
+        let (outcome, state) = id_arg(IdArgNode::with_usage("custom"), &[]);
 
-        assert_eq!(outcome, Outcome::Missing);
+        assert_eq!(outcome, IdArgOutcome::Missing);
         assert_eq!(state.usage.as_deref(), Some("custom"));
     }
 }
