@@ -1,98 +1,81 @@
-use crate::Node;
-use crate::nodes::HasEmbedding;
-use crate::utils::Embedder;
-use std::convert::Infallible;
+use anda::Node;
+
+use crate::ports::Embedder;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EmbedOutcome {
+    Done,
+}
 
 /// Embeds the pending text, if any. Never fails.
 ///
 /// Shared by `search`, `create`, `update` and `reindex`. An unreachable host, or nothing queued,
 /// yields no vector — written on every pass so a previous note's vector is never left behind.
-/// `INDEX_UPSERT` reads no vector as "leave the stored one alone".
-#[derive(Clone, Debug, Default)]
-pub struct Embed<U> {
-    utils: U,
-}
+/// `IndexUpsert` reads no vector as "leave the stored one alone".
+pub struct EmbedNode;
 
-impl<U> Embed<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Embedder> Node<State, E> for EmbedNode {
+    type Outcome = EmbedOutcome;
 
-impl<S, U> Node<S> for Embed<U>
-where
-    S: HasEmbedding + Send,
-    U: Embedder + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, EmbedOutcome) {
         let vector = state
-            .text_to_embed()
+            .text_to_embed
             .as_deref()
-            .and_then(|text| self.utils.embed(text));
-        *state.embedding_mut() = vector;
-        Ok(())
+            .and_then(|text| env.embed(text));
+        state.embedding = vector;
+        (state, EmbedOutcome::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::Fake;
+    use crate::env::ScriptedEnv;
 
-    #[derive(Default)]
-    struct State {
-        text_to_embed: Option<String>,
-        embedding: Option<Vec<f32>>,
-    }
-
-    impl_has!(State: embedding);
-
-    async fn embed(fake: &Fake, text: Option<&str>) -> State {
-        let mut state = State {
+    fn embed(env: &mut ScriptedEnv, text: Option<&str>) -> State {
+        let state = State {
             text_to_embed: text.map(str::to_string),
             embedding: Some(vec![9.0]),
+            ..State::default()
         };
-        let Ok(()) = Embed::with_utils(fake).run(&mut state).await;
+        let (state, outcome) = EmbedNode.run(state, env);
+        assert_eq!(outcome, EmbedOutcome::Done);
         state
     }
 
-    #[tokio::test]
-    async fn stores_the_vector_for_the_pending_text() {
-        let fake = Fake {
+    #[test]
+    fn stores_the_vector_for_the_pending_text() {
+        let mut env = ScriptedEnv {
             vector: Some(vec![1.0, 0.0]),
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
 
-        let state = embed(&fake, Some("hello")).await;
+        let state = embed(&mut env, Some("hello"));
 
         assert_eq!(state.embedding, Some(vec![1.0, 0.0]));
-        assert_eq!(*fake.embedded.lock().unwrap(), ["hello"]);
+        assert_eq!(env.embedded, ["hello"]);
     }
 
-    #[tokio::test]
-    async fn clears_the_vector_when_the_host_is_unreachable() {
-        let fake = Fake::default();
+    #[test]
+    fn clears_the_vector_when_the_host_is_unreachable() {
+        let mut env = ScriptedEnv::default();
 
-        let state = embed(&fake, Some("hello")).await;
+        let state = embed(&mut env, Some("hello"));
 
         assert_eq!(state.embedding, None);
     }
 
-    #[tokio::test]
-    async fn clears_the_vector_without_calling_the_host_when_nothing_is_pending() {
-        let fake = Fake {
+    #[test]
+    fn clears_the_vector_without_calling_the_host_when_nothing_is_pending() {
+        let mut env = ScriptedEnv {
             vector: Some(vec![1.0]),
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
 
-        let state = embed(&fake, None).await;
+        let state = embed(&mut env, None);
 
         assert_eq!(state.embedding, None);
-        assert!(fake.embedded.lock().unwrap().is_empty());
+        assert!(env.embedded.is_empty());
     }
 }

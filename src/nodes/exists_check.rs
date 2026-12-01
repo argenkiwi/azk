@@ -1,11 +1,12 @@
-use crate::Node;
-use crate::nodes::{HasError, HasId, HasNote, fail};
-use crate::utils::{NoteStore, Out};
-use std::convert::Infallible;
+use anda::Node;
 
-/// Where [`ExistsCheck`] leaves the walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+use crate::nodes::fail;
+use crate::ports::{Console, NoteStore};
+use crate::state::State;
+
+/// Where [`ExistsCheckNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExistsCheckOutcome {
     /// The note was read and is now in the state.
     Found,
     /// No such note (or it could not be read); the error was printed.
@@ -15,40 +16,25 @@ pub enum Outcome {
 /// Reads the note by id and attaches it, so downstream nodes don't read it again.
 ///
 /// Shared by `get`, `update` and `delete`.
-#[derive(Clone, Debug, Default)]
-pub struct ExistsCheck<U> {
-    utils: U,
-}
+pub struct ExistsCheckNode;
 
-impl<U> ExistsCheck<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: NoteStore + Console> Node<State, E> for ExistsCheckNode {
+    type Outcome = ExistsCheckOutcome;
 
-impl<S, U> Node<S> for ExistsCheck<U>
-where
-    S: HasId + HasNote + HasError + Send,
-    U: NoteStore + Out + Sync,
-{
-    type Outcome = Outcome;
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<Outcome, Infallible> {
-        let id = state.id().clone().unwrap_or_default();
-        match self.utils.read(&id) {
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, ExistsCheckOutcome) {
+        let id = state.id.clone().unwrap_or_default();
+        match env.read(&id) {
             Ok(Some(note)) => {
-                *state.note_mut() = Some(note);
-                Ok(Outcome::Found)
+                state.note = Some(note);
+                (state, ExistsCheckOutcome::Found)
             }
             Ok(None) => {
-                fail(&self.utils, state, format!("note {id} not found"));
-                Ok(Outcome::Missing)
+                fail(env, &mut state, format!("note {id} not found"));
+                (state, ExistsCheckOutcome::Missing)
             }
             Err(e) => {
-                fail(&self.utils, state, format!("could not read note {id}: {e}"));
-                Ok(Outcome::Missing)
+                fail(env, &mut state, format!("could not read note {id}: {e}"));
+                (state, ExistsCheckOutcome::Missing)
             }
         }
     }
@@ -57,47 +43,36 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::model::Note;
-    use crate::testing::{Fake, note};
+    use crate::env::{ScriptedEnv, note};
 
-    #[derive(Default)]
-    struct State {
-        id: Option<String>,
-        note: Option<Note>,
-        error: Option<String>,
-    }
-
-    impl_has!(State: id, note, error);
-
-    async fn check(fake: &Fake, id: &str) -> (Outcome, State) {
-        let mut state = State {
+    fn check(env: &mut ScriptedEnv, id: &str) -> (ExistsCheckOutcome, State) {
+        let state = State {
             id: Some(id.into()),
             ..State::default()
         };
-        let Ok(outcome) = ExistsCheck::with_utils(fake).run(&mut state).await;
+        let (state, outcome) = ExistsCheckNode.run(state, env);
         (outcome, state)
     }
 
-    #[tokio::test]
-    async fn attaches_the_note_when_found() {
-        let fake = Fake::default().with_note(note("a", "A", "body"));
+    #[test]
+    fn attaches_the_note_when_found() {
+        let mut env = ScriptedEnv::default().with_note(note("a", "A", "body"));
 
-        let (outcome, state) = check(&fake, "a").await;
+        let (outcome, state) = check(&mut env, "a");
 
-        assert_eq!(outcome, Outcome::Found);
+        assert_eq!(outcome, ExistsCheckOutcome::Found);
         assert_eq!(state.note.map(|n| n.title).as_deref(), Some("A"));
-        assert!(fake.printed().is_empty());
+        assert!(env.printed().is_empty());
     }
 
-    #[tokio::test]
-    async fn prints_an_error_when_missing() {
-        let fake = Fake::default();
+    #[test]
+    fn prints_an_error_when_missing() {
+        let mut env = ScriptedEnv::default();
 
-        let (outcome, state) = check(&fake, "nope").await;
+        let (outcome, state) = check(&mut env, "nope");
 
-        assert_eq!(outcome, Outcome::Missing);
+        assert_eq!(outcome, ExistsCheckOutcome::Missing);
         assert_eq!(state.error.as_deref(), Some("note nope not found"));
-        assert_eq!(fake.printed_json()["error"], "note nope not found");
+        assert_eq!(env.printed_json()["error"], "note nope not found");
     }
 }

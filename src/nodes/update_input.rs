@@ -1,12 +1,12 @@
-use crate::Node;
-use crate::nodes::{HasFields, HasUsage};
-use crate::utils::Stdin;
+use anda::Node;
 use serde::Deserialize;
-use std::convert::Infallible;
 
-/// Where [`UpdateInput`] leaves the walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+use crate::ports::Stdin;
+use crate::state::State;
+
+/// Where [`UpdateInputNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UpdateInputOutcome {
     Parsed,
     /// Malformed JSON; the usage message is queued.
     Invalid,
@@ -23,101 +23,73 @@ const INVALID_JSON: &str = r#"{"error":"invalid JSON on stdin"}"#;
 
 /// Reads a partial `{ title?, body?, tags? }` for `update` as JSON on stdin. `{}` is a valid
 /// no-op.
-#[derive(Clone, Debug, Default)]
-pub struct UpdateInput<U> {
-    utils: U,
-}
+pub struct UpdateInputNode;
 
-impl<U> UpdateInput<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Stdin> Node<State, E> for UpdateInputNode {
+    type Outcome = UpdateInputOutcome;
 
-impl<S, U> Node<S> for UpdateInput<U>
-where
-    S: HasFields + HasUsage + Send,
-    U: Stdin + Sync,
-{
-    type Outcome = Outcome;
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<Outcome, Infallible> {
-        let patch = self
-            .utils
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, UpdateInputOutcome) {
+        let patch = env
             .read_stdin()
             .ok()
             .and_then(|text| serde_json::from_str::<Patch>(&text).ok());
         let Some(patch) = patch else {
-            *state.usage_mut() = Some(INVALID_JSON.into());
-            return Ok(Outcome::Invalid);
+            state.usage = Some(INVALID_JSON.into());
+            return (state, UpdateInputOutcome::Invalid);
         };
-        *state.title_mut() = patch.title;
-        *state.body_mut() = patch.body;
-        *state.tags_mut() = patch.tags;
-        Ok(Outcome::Parsed)
+        state.title = patch.title;
+        state.body = patch.body;
+        state.tags = patch.tags;
+        (state, UpdateInputOutcome::Parsed)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::Fake;
+    use crate::env::ScriptedEnv;
 
-    #[derive(Default)]
-    struct State {
-        usage: Option<String>,
-        title: Option<String>,
-        body: Option<String>,
-        tags: Option<Vec<String>>,
-    }
-
-    impl_has!(State: usage, fields);
-
-    async fn input(stdin: Option<&str>) -> (Outcome, State) {
-        let fake = Fake {
+    fn input(stdin: Option<&str>) -> (UpdateInputOutcome, State) {
+        let mut env = ScriptedEnv {
             stdin: stdin.map(str::to_string),
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
-        let mut state = State::default();
-        let Ok(outcome) = UpdateInput::with_utils(&fake).run(&mut state).await;
+        let (state, outcome) = UpdateInputNode.run(State::default(), &mut env);
         (outcome, state)
     }
 
-    #[tokio::test]
-    async fn reads_the_supplied_fields() {
-        let (outcome, state) = input(Some(r#"{"title":"T","body":"B","tags":["x"]}"#)).await;
+    #[test]
+    fn reads_the_supplied_fields() {
+        let (outcome, state) = input(Some(r#"{"title":"T","body":"B","tags":["x"]}"#));
 
-        assert_eq!(outcome, Outcome::Parsed);
+        assert_eq!(outcome, UpdateInputOutcome::Parsed);
         assert_eq!(state.title.as_deref(), Some("T"));
         assert_eq!(state.body.as_deref(), Some("B"));
         assert_eq!(state.tags, Some(vec!["x".to_string()]));
     }
 
-    #[tokio::test]
-    async fn leaves_every_field_absent_for_an_empty_patch() {
-        let (outcome, state) = input(Some("{}")).await;
+    #[test]
+    fn leaves_every_field_absent_for_an_empty_patch() {
+        let (outcome, state) = input(Some("{}"));
 
-        assert_eq!(outcome, Outcome::Parsed);
+        assert_eq!(outcome, UpdateInputOutcome::Parsed);
         assert_eq!((state.title, state.body, state.tags), (None, None, None));
         assert_eq!(state.usage, None);
     }
 
-    #[tokio::test]
-    async fn queues_usage_when_malformed() {
-        let (outcome, state) = input(Some(r#"{"tags":"x"}"#)).await;
+    #[test]
+    fn queues_usage_when_malformed() {
+        let (outcome, state) = input(Some(r#"{"tags":"x"}"#));
 
-        assert_eq!(outcome, Outcome::Invalid);
+        assert_eq!(outcome, UpdateInputOutcome::Invalid);
         assert_eq!(state.usage.as_deref(), Some(INVALID_JSON));
     }
 
-    #[tokio::test]
-    async fn queues_usage_when_stdin_is_unreadable() {
-        let (outcome, state) = input(None).await;
+    #[test]
+    fn queues_usage_when_stdin_is_unreadable() {
+        let (outcome, state) = input(None);
 
-        assert_eq!(outcome, Outcome::Invalid);
+        assert_eq!(outcome, UpdateInputOutcome::Invalid);
         assert_eq!(state.usage.as_deref(), Some(INVALID_JSON));
     }
 }

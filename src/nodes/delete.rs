@@ -1,129 +1,119 @@
-use crate::Node;
-use crate::nodes::{HasError, HasId, fail, print_json};
-use crate::utils::{Index, NoteStore, Out};
+use anda::Node;
 use serde_json::json;
-use std::convert::Infallible;
+
+use crate::nodes::{fail, print_json};
+use crate::ports::{Console, Index, NoteStore};
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeleteOutcome {
+    Done,
+    Failed,
+}
 
 /// Removes the note's file, its index entry, and every link touching it, then confirms. Terminal.
 ///
 /// Works from the id alone: the existence check upstream has ruled out a missing note.
-#[derive(Clone, Debug, Default)]
-pub struct Delete<U> {
-    utils: U,
-}
+pub struct DeleteNode;
 
-impl<U> Delete<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Index + NoteStore + Console> Node<State, E> for DeleteNode {
+    type Outcome = DeleteOutcome;
 
-impl<S, U> Node<S> for Delete<U>
-where
-    S: HasId + HasError + Send,
-    U: Index + NoteStore + Out + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        let id = state.id().clone().unwrap_or_default();
-        let removed = self
-            .utils
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, DeleteOutcome) {
+        let id = state.id.clone().unwrap_or_default();
+        let removed = env
             .remove(&id)
             .map_err(|e| format!("could not remove note {id}: {e}"))
-            .and_then(|()| self.utils.delete(&id));
+            .and_then(|()| env.delete(&id));
         match removed {
-            Ok(()) => print_json(&self.utils, &json!({ "id": id, "deleted": true })),
-            Err(e) => fail(&self.utils, state, e),
+            Ok(()) => {
+                print_json(env, &json!({ "id": id, "deleted": true }));
+                (state, DeleteOutcome::Done)
+            }
+            Err(e) => {
+                fail(env, &mut state, e);
+                (state, DeleteOutcome::Failed)
+            }
         }
-        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
+    use crate::env::{ScriptedEnv, note};
     use crate::model::Link;
-    use crate::testing::{Fake, note};
 
-    #[derive(Default)]
-    struct State {
-        id: Option<String>,
-        error: Option<String>,
-    }
-
-    impl_has!(State: id, error);
-
-    fn indexed_note() -> Fake {
-        let fake = Fake::default()
+    fn indexed_note() -> ScriptedEnv {
+        let mut env = ScriptedEnv::default()
             .with_note(note("a", "A", "x"))
             .with_note(note("b", "B", "y"));
-        (&fake).upsert(&note("a", "A", "x"), None).unwrap();
+        env.upsert(&note("a", "A", "x"), None).unwrap();
         let link = Link {
             to_id: "a".into(),
             relation: "r".into(),
         };
-        (&fake).add_links("b", &[link]).unwrap();
-        fake
+        env.add_links("b", &[link]).unwrap();
+        env
     }
 
-    async fn delete(fake: &Fake) -> State {
-        let mut state = State {
+    fn delete(env: &mut ScriptedEnv) -> (DeleteOutcome, State) {
+        let state = State {
             id: Some("a".into()),
             ..State::default()
         };
-        let Ok(()) = Delete::with_utils(fake).run(&mut state).await;
-        state
+        let (state, outcome) = DeleteNode.run(state, env);
+        (outcome, state)
     }
 
-    #[tokio::test]
-    async fn removes_file_entry_and_links_then_confirms() {
-        let fake = indexed_note();
+    #[test]
+    fn removes_file_entry_and_links_then_confirms() {
+        let mut env = indexed_note();
 
-        let state = delete(&fake).await;
+        let (outcome, state) = delete(&mut env);
 
+        assert_eq!(outcome, DeleteOutcome::Done);
         assert_eq!(state.error, None);
-        assert_eq!(fake.file("a"), None);
-        assert!(fake.file("b").is_some());
-        assert!(!fake.indexed.lock().unwrap().contains_key("a"));
-        assert!(fake.links.lock().unwrap().is_empty());
-        assert_eq!(fake.printed_json(), json!({"id":"a","deleted":true}));
+        assert_eq!(env.file("a"), None);
+        assert!(env.file("b").is_some());
+        assert!(!env.indexed.contains_key("a"));
+        assert!(env.links.is_empty());
+        assert_eq!(env.printed_json(), json!({"id":"a","deleted":true}));
     }
 
-    #[tokio::test]
-    async fn prints_an_error_and_keeps_the_index_when_the_file_cannot_be_removed() {
-        let fake = Fake {
+    #[test]
+    fn prints_an_error_and_keeps_the_index_when_the_file_cannot_be_removed() {
+        let mut env = ScriptedEnv {
             fail_notes: true,
             ..indexed_note()
         };
 
-        let state = delete(&fake).await;
+        let (outcome, state) = delete(&mut env);
 
+        assert_eq!(outcome, DeleteOutcome::Failed);
         assert_eq!(
             state.error.as_deref(),
             Some("could not remove note a: disk is broken")
         );
         assert_eq!(
-            fake.printed_json()["error"],
+            env.printed_json()["error"],
             "could not remove note a: disk is broken"
         );
-        assert!(fake.indexed.lock().unwrap().contains_key("a"));
+        assert!(env.indexed.contains_key("a"));
     }
 
-    #[tokio::test]
-    async fn prints_an_error_when_the_index_rejects_the_delete() {
-        let fake = Fake {
+    #[test]
+    fn prints_an_error_when_the_index_rejects_the_delete() {
+        let mut env = ScriptedEnv {
             fail_index: true,
             ..indexed_note()
         };
 
-        let state = delete(&fake).await;
+        let (outcome, state) = delete(&mut env);
 
+        assert_eq!(outcome, DeleteOutcome::Failed);
         assert_eq!(state.error.as_deref(), Some("index is broken"));
-        assert_eq!(fake.printed_json()["error"], "index is broken");
-        assert_eq!(fake.file("a"), None, "the file goes first");
+        assert_eq!(env.printed_json()["error"], "index is broken");
+        assert_eq!(env.file("a"), None, "the file goes first");
     }
 }

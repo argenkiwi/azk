@@ -1,59 +1,44 @@
-use crate::Node;
-use crate::nodes::{HasId, print_json};
-use crate::utils::Out;
+use anda::Node;
 use serde_json::json;
-use std::convert::Infallible;
+
+use crate::nodes::print_json;
+use crate::ports::Console;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UpdateFinishOutcome {
+    Done,
+}
 
 /// Prints the `update` confirmation. Terminal.
-#[derive(Clone, Debug, Default)]
-pub struct UpdateFinish<U> {
-    utils: U,
-}
+pub struct UpdateFinishNode;
 
-impl<U> UpdateFinish<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Console> Node<State, E> for UpdateFinishNode {
+    type Outcome = UpdateFinishOutcome;
 
-impl<S, U> Node<S> for UpdateFinish<U>
-where
-    S: HasId + Send,
-    U: Out + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        let id = state.id().clone().unwrap_or_default();
-        print_json(&self.utils, &json!({ "id": id, "updated": true }));
-        Ok(())
+    fn run(&mut self, state: State, env: &mut E) -> (State, UpdateFinishOutcome) {
+        let id = state.id.clone().unwrap_or_default();
+        print_json(env, &json!({ "id": id, "updated": true }));
+        (state, UpdateFinishOutcome::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::Fake;
+    use crate::env::ScriptedEnv;
 
-    #[derive(Default)]
-    struct State {
-        id: Option<String>,
-    }
-
-    impl_has!(State: id);
-
-    #[tokio::test]
-    async fn prints_the_confirmation() {
-        let fake = Fake::default();
-        let mut state = State {
+    #[test]
+    fn prints_the_confirmation() {
+        let mut env = ScriptedEnv::default();
+        let state = State {
             id: Some("a".into()),
+            ..State::default()
         };
 
-        let Ok(()) = UpdateFinish::with_utils(&fake).run(&mut state).await;
+        let (_, outcome) = UpdateFinishNode.run(state, &mut env);
 
-        assert_eq!(fake.printed_json(), json!({"id":"a","updated":true}));
+        assert_eq!(outcome, UpdateFinishOutcome::Done);
+        assert_eq!(env.printed_json(), json!({"id":"a","updated":true}));
     }
 }

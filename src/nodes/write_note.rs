@@ -1,11 +1,12 @@
-use crate::Node;
-use crate::nodes::{HasError, HasNote, fail};
-use crate::utils::{NoteStore, Out};
-use std::convert::Infallible;
+use anda::Node;
 
-/// Where [`WriteNote`] leaves the walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+use crate::nodes::fail;
+use crate::ports::{Console, NoteStore};
+use crate::state::State;
+
+/// Where [`WriteNoteNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WriteNoteOutcome {
     Written,
     /// The write failed; the error was printed.
     Failed,
@@ -14,40 +15,25 @@ pub enum Outcome {
 /// Persists the note to its Markdown file — the source of truth, written before the index.
 ///
 /// Shared by `create`, `update` and `link`.
-#[derive(Clone, Debug, Default)]
-pub struct WriteNote<U> {
-    utils: U,
-}
+pub struct WriteNoteNode;
 
-impl<U> WriteNote<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: NoteStore + Console> Node<State, E> for WriteNoteNode {
+    type Outcome = WriteNoteOutcome;
 
-impl<S, U> Node<S> for WriteNote<U>
-where
-    S: HasNote + HasError + Send,
-    U: NoteStore + Out + Sync,
-{
-    type Outcome = Outcome;
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<Outcome, Infallible> {
-        let Some(note) = state.note().clone() else {
-            fail(&self.utils, state, "no note to write".into());
-            return Ok(Outcome::Failed);
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, WriteNoteOutcome) {
+        let Some(note) = state.note.clone() else {
+            fail(env, &mut state, "no note to write".into());
+            return (state, WriteNoteOutcome::Failed);
         };
-        match self.utils.write(&note) {
-            Ok(()) => Ok(Outcome::Written),
+        match env.write(&note) {
+            Ok(()) => (state, WriteNoteOutcome::Written),
             Err(e) => {
                 fail(
-                    &self.utils,
-                    state,
+                    env,
+                    &mut state,
                     format!("could not write note {}: {e}", note.id),
                 );
-                Ok(Outcome::Failed)
+                (state, WriteNoteOutcome::Failed)
             }
         }
     }
@@ -56,64 +42,55 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
+    use crate::env::{ScriptedEnv, note};
     use crate::model::Note;
-    use crate::testing::{Fake, note};
 
-    #[derive(Default)]
-    struct State {
-        note: Option<Note>,
-        error: Option<String>,
-    }
-
-    impl_has!(State: note, error);
-
-    async fn write(fake: &Fake, note: Option<Note>) -> (Outcome, State) {
-        let mut state = State {
+    fn write(env: &mut ScriptedEnv, note: Option<Note>) -> (WriteNoteOutcome, State) {
+        let state = State {
             note,
             ..State::default()
         };
-        let Ok(outcome) = WriteNote::with_utils(fake).run(&mut state).await;
+        let (state, outcome) = WriteNoteNode.run(state, env);
         (outcome, state)
     }
 
-    #[tokio::test]
-    async fn writes_the_note_file() {
-        let fake = Fake::default();
+    #[test]
+    fn writes_the_note_file() {
+        let mut env = ScriptedEnv::default();
 
-        let (outcome, state) = write(&fake, Some(note("a", "A", "body"))).await;
+        let (outcome, state) = write(&mut env, Some(note("a", "A", "body")));
 
-        assert_eq!(outcome, Outcome::Written);
+        assert_eq!(outcome, WriteNoteOutcome::Written);
         assert_eq!(state.error, None);
-        assert_eq!(fake.file("a"), Some(note("a", "A", "body")));
-        assert!(fake.printed().is_empty());
+        assert_eq!(env.file("a"), Some(&note("a", "A", "body")));
+        assert!(env.printed().is_empty());
     }
 
-    #[tokio::test]
-    async fn prints_an_error_without_a_note() {
-        let fake = Fake::default();
+    #[test]
+    fn prints_an_error_without_a_note() {
+        let mut env = ScriptedEnv::default();
 
-        let (outcome, state) = write(&fake, None).await;
+        let (outcome, state) = write(&mut env, None);
 
-        assert_eq!(outcome, Outcome::Failed);
+        assert_eq!(outcome, WriteNoteOutcome::Failed);
         assert_eq!(state.error.as_deref(), Some("no note to write"));
-        assert_eq!(fake.printed_json()["error"], "no note to write");
+        assert_eq!(env.printed_json()["error"], "no note to write");
     }
 
-    #[tokio::test]
-    async fn prints_an_error_when_the_write_fails() {
-        let fake = Fake {
+    #[test]
+    fn prints_an_error_when_the_write_fails() {
+        let mut env = ScriptedEnv {
             fail_notes: true,
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
 
-        let (outcome, state) = write(&fake, Some(note("a", "A", "body"))).await;
+        let (outcome, state) = write(&mut env, Some(note("a", "A", "body")));
 
-        assert_eq!(outcome, Outcome::Failed);
+        assert_eq!(outcome, WriteNoteOutcome::Failed);
         assert_eq!(
             state.error.as_deref(),
             Some("could not write note a: disk is broken")
         );
-        assert_eq!(fake.file("a"), None);
+        assert_eq!(env.file("a"), None);
     }
 }

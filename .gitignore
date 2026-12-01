@@ -17,15 +17,14 @@
 *.code-workspace
 .idea/
 
-# --- Agents: settings are local; the skills link is shared ---
+# --- Agents: settings are local ---
 /.claude/*
-!/.claude/skills
 
 # --- OS Specific ---
 .DS_Store
 .DS_Store?
 ._*
 
-# --- Azk (Ambler Zettelkasten) ---
+# --- Azk (anda Zettelkasten) ---
 # Binary SQLite file: not diffable/mergeable, so it's local-only per workstation.
 .azk/

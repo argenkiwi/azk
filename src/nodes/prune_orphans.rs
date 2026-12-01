@@ -1,61 +1,49 @@
-use crate::Node;
-use crate::nodes::{HasQueue, StoreError};
-use crate::utils::Index;
+use anda::Node;
+
+use crate::nodes::fail;
+use crate::ports::{Console, Index};
+use crate::state::State;
+
+/// Where [`PruneOrphansNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PruneOrphansOutcome {
+    Pruned,
+    /// The index rejected the prune; the error was printed.
+    Failed,
+}
 
 /// Drops index entries whose Markdown file no longer exists, so a note deleted by hand
 /// disappears from search. Used by `reindex`.
-#[derive(Clone, Debug, Default)]
-pub struct PruneOrphans<U> {
-    utils: U,
-}
+pub struct PruneOrphansNode;
 
-impl<U> PruneOrphans<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Index + Console> Node<State, E> for PruneOrphansNode {
+    type Outcome = PruneOrphansOutcome;
 
-impl<S, U> Node<S> for PruneOrphans<U>
-where
-    S: HasQueue + Send,
-    U: Index + Sync,
-{
-    type Outcome = ();
-    type Error = StoreError;
-
-    async fn run(&self, state: &mut S) -> Result<(), StoreError> {
-        let removed = self.utils.prune(state.all_ids()).map_err(StoreError)?;
-        state.set_removed(removed);
-        Ok(())
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, PruneOrphansOutcome) {
+        match env.prune(&state.all_ids) {
+            Ok(removed) => {
+                state.removed = removed;
+                (state, PruneOrphansOutcome::Pruned)
+            }
+            Err(e) => {
+                fail(env, &mut state, e);
+                (state, PruneOrphansOutcome::Failed)
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::{Fake, note};
-    use std::collections::VecDeque;
+    use crate::env::{ScriptedEnv, note};
 
-    #[derive(Default)]
-    struct State {
-        all_ids: Vec<String>,
-        remaining_ids: VecDeque<String>,
-        indexed: usize,
-        updated: usize,
-        removed: usize,
-        total: usize,
-    }
-
-    impl_has!(State: queue);
-
-    fn indexed(ids: &[&str]) -> Fake {
-        let fake = Fake::default();
+    fn indexed(ids: &[&str]) -> ScriptedEnv {
+        let mut env = ScriptedEnv::default();
         for id in ids {
-            (&fake).upsert(&note(id, id, id), None).unwrap();
+            env.upsert(&note(id, id, id), None).unwrap();
         }
-        fake
+        env
     }
 
     fn listing(ids: &[&str]) -> State {
@@ -65,32 +53,30 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn drops_entries_without_a_file_and_counts_them() {
-        let fake = indexed(&["a", "gone"]);
-        let mut state = listing(&["a"]);
+    #[test]
+    fn drops_entries_without_a_file_and_counts_them() {
+        let mut env = indexed(&["a", "gone"]);
 
-        PruneOrphans::with_utils(&fake)
-            .run(&mut state)
-            .await
-            .unwrap();
+        let (state, outcome) = PruneOrphansNode.run(listing(&["a"]), &mut env);
 
+        assert_eq!(outcome, PruneOrphansOutcome::Pruned);
         assert_eq!(state.removed, 1);
-        assert!(!fake.indexed.lock().unwrap().contains_key("gone"));
-        assert!(fake.indexed.lock().unwrap().contains_key("a"));
+        assert!(!env.indexed.contains_key("gone"));
+        assert!(env.indexed.contains_key("a"));
     }
 
-    #[tokio::test]
-    async fn fails_and_counts_nothing_when_the_index_rejects_the_prune() {
-        let fake = Fake {
+    #[test]
+    fn fails_and_counts_nothing_when_the_index_rejects_the_prune() {
+        let mut env = ScriptedEnv {
             fail_index: true,
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
-        let mut state = listing(&["a"]);
 
-        let result = PruneOrphans::with_utils(&fake).run(&mut state).await;
+        let (state, outcome) = PruneOrphansNode.run(listing(&["a"]), &mut env);
 
-        assert_eq!(result.unwrap_err().0, "index is broken");
+        assert_eq!(outcome, PruneOrphansOutcome::Failed);
+        assert_eq!(state.error.as_deref(), Some("index is broken"));
+        assert_eq!(env.printed_json()["error"], "index is broken");
         assert_eq!(state.removed, 0);
     }
 }

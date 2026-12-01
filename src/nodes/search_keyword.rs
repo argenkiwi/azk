@@ -1,79 +1,64 @@
-use crate::Node;
-use crate::nodes::{HasEmbedding, HasSearch, StoreError, by_position};
-use crate::utils::Index;
+use anda::Node;
+
+use crate::nodes::{by_position, fail};
+use crate::ports::{Console, Index};
+use crate::state::State;
+
+/// Where [`SearchKeywordNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SearchKeywordOutcome {
+    Done,
+    /// The index could not be read; the error was printed.
+    Failed,
+}
 
 /// Runs the `search` full-text query and queues the query for embedding.
 ///
 /// An empty result is not a dead end: semantic search can still surface notes sharing no keywords.
-#[derive(Clone, Debug, Default)]
-pub struct SearchKeyword<U> {
-    utils: U,
-}
+pub struct SearchKeywordNode;
 
-impl<U> SearchKeyword<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Index + Console> Node<State, E> for SearchKeywordNode {
+    type Outcome = SearchKeywordOutcome;
 
-impl<S, U> Node<S> for SearchKeyword<U>
-where
-    S: HasSearch + HasEmbedding + Send,
-    U: Index + Sync,
-{
-    type Outcome = ();
-    type Error = StoreError;
-
-    async fn run(&self, state: &mut S) -> Result<(), StoreError> {
-        let hits = self
-            .utils
-            .keyword_search(state.query(), state.limit())
-            .map_err(StoreError)?;
-        state.set_keyword_results(by_position(hits));
-        *state.text_to_embed_mut() = Some(state.query().to_string());
-        Ok(())
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, SearchKeywordOutcome) {
+        match env.keyword_search(state.query(), state.limit()) {
+            Ok(hits) => {
+                state.keyword_results = by_position(hits);
+                state.text_to_embed = Some(state.query().to_string());
+                (state, SearchKeywordOutcome::Done)
+            }
+            Err(e) => {
+                fail(env, &mut state, e);
+                (state, SearchKeywordOutcome::Failed)
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::model::Hit;
-    use crate::testing::{Fake, hit};
+    use crate::env::{ScriptedEnv, hit};
 
-    #[derive(Default)]
-    struct State {
-        query: Option<String>,
-        limit: Option<usize>,
-        keyword_results: Vec<Hit>,
-        semantic_results: Vec<Hit>,
-        text_to_embed: Option<String>,
-        embedding: Option<Vec<f32>>,
-    }
-
-    impl_has!(State: search, embedding);
-
-    async fn keyword(fake: &Fake) -> (Result<(), StoreError>, State) {
-        let mut state = State {
+    fn keyword(env: &mut ScriptedEnv) -> (SearchKeywordOutcome, State) {
+        let state = State {
             query: Some("cats".into()),
             ..State::default()
         };
-        let result = SearchKeyword::with_utils(fake).run(&mut state).await;
-        (result, state)
+        let (state, outcome) = SearchKeywordNode.run(state, env);
+        (outcome, state)
     }
 
-    #[tokio::test]
-    async fn scores_hits_by_position_and_queues_the_query() {
-        let fake = Fake {
+    #[test]
+    fn scores_hits_by_position_and_queues_the_query() {
+        let mut env = ScriptedEnv {
             keyword_hits: vec![hit("a", 9.0), hit("b", 9.0)],
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
 
-        let (result, state) = keyword(&fake).await;
+        let (outcome, state) = keyword(&mut env);
 
-        result.unwrap();
+        assert_eq!(outcome, SearchKeywordOutcome::Done);
         let scored: Vec<_> = state
             .keyword_results
             .iter()
@@ -83,27 +68,29 @@ mod tests {
         assert_eq!(state.text_to_embed.as_deref(), Some("cats"));
     }
 
-    #[tokio::test]
-    async fn still_queues_the_query_when_nothing_matches() {
-        let fake = Fake::default();
+    #[test]
+    fn still_queues_the_query_when_nothing_matches() {
+        let mut env = ScriptedEnv::default();
 
-        let (result, state) = keyword(&fake).await;
+        let (outcome, state) = keyword(&mut env);
 
-        result.unwrap();
+        assert_eq!(outcome, SearchKeywordOutcome::Done);
         assert!(state.keyword_results.is_empty());
         assert_eq!(state.text_to_embed.as_deref(), Some("cats"));
     }
 
-    #[tokio::test]
-    async fn fails_and_queues_nothing_when_the_index_cannot_be_read() {
-        let fake = Fake {
+    #[test]
+    fn fails_and_queues_nothing_when_the_index_cannot_be_read() {
+        let mut env = ScriptedEnv {
             fail_index_reads: true,
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
 
-        let (result, state) = keyword(&fake).await;
+        let (outcome, state) = keyword(&mut env);
 
-        assert_eq!(result.unwrap_err().0, "index is unreadable");
+        assert_eq!(outcome, SearchKeywordOutcome::Failed);
+        assert_eq!(state.error.as_deref(), Some("index is unreadable"));
+        assert_eq!(env.printed_json()["error"], "index is unreadable");
         assert_eq!(state.text_to_embed, None);
     }
 }

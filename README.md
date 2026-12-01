@@ -2,7 +2,7 @@
 
 A Zettelkasten CLI for coding agents. `azk` gives an AI coding assistant a durable, searchable note store so design decisions, constraints, and gotchas compound across sessions instead of being rediscovered every time.
 
-It's written in Rust on the [Ambler](https://github.com/argenkiwi/ambler-rs) architecture. Each verb (`search`, `create`, `get`, `update`, `delete`, `link`, `reindex`, `help`) is its own small state machine (a *walk*), and `src/main.rs` dispatches on the verb to run one of them.
+It's written in Rust on the [anda](https://github.com/argenkiwi/anda) state-machine architecture. All eight verbs (`search`, `create`, `get`, `update`, `delete`, `link`, `reindex`, `help`) are wired into a single typed `anda::Graph` in `src/main.rs`.
 
 ## How it works
 
@@ -105,39 +105,37 @@ Both variables are read from the process environment only: azk does not load a `
 
 ## Architecture
 
-`src/engine.rs` defines two traits (it is the standard Ambler engine, the same in every Ambler project):
+`azk` uses the [`anda`](https://github.com/argenkiwi/anda) graph engine:
 
-- **`Node<S>`**: a node runs one step against the shared state and returns its own typed `Outcome` enum. It never names its successor.
-- **`Walk`**: a walk owns its nodes and turns each outcome into a `Transition::Next(id)` or `Transition::Halt`, using an exhaustive `match`.
+- **`Node<State, E>`**: each node takes `(State, &mut E)` and returns `(State, Outcome)` where `Outcome` is a node-specific enum. Nodes never name their successors.
+- **`Graph<State, E, Id>`**: `src/main.rs` declares `enum Id` for every node position and `fn node(id: Id) -> Routed<State, E, Id>`, mapping every outcome to `Next::To(next)` or `Next::End` via exhaustive `match` expressions.
 
-Because that `match` has no wildcard arm, an unwired outcome is a compile error rather than a runtime surprise.
+Because every router `match` has no wildcard arm, an unwired outcome is a compile error rather than a runtime surprise.
 
 | Path | Holds |
 |---|---|
-| `src/walks/` | One walk per verb, each exporting only `Error` and `run(args)`, with its wiring tests inline. |
-| `src/nodes/` | The steps. They're shared across walks via small state traits (`HasId`, `HasNote`, `HasError`, …) that each walk's `State` implements with `impl_has!`. |
-| `src/utils/` | Every side effect, behind narrow capability traits (`Out`, `Stdin`, `Clock`, `NoteStore`, `Embedder`, `Index`). `System` implements them for production, and `src/testing.rs`'s `Fake` scripts them for tests. |
-| `src/guides/` | The `azk help` text, compiled into the binary. |
-| `specs/` | A plain-language spec for each walk. |
+| `src/main.rs` | Entry point, `Id` enum, graph wiring, exit-code mapping, and full-graph tests. |
+| `src/state.rs` | `Verb` and the shared `State` passed across nodes. |
+| `src/model.rs` | Domain structs (`Note`, `NoteLink`, `Link`, `GraphLink`, `Hit`) and `body_hash`. |
+| `src/ports/` | Narrow effect traits (`Console`, `Stdin`, `Clock`, `NoteStore`, `Embedder`, `Index`). |
+| `src/env/` | `SystemEnv` (terminal, `notes/`, `.azk/azk.db`, Ollama HTTP) and `ScriptedEnv` for tests. |
+| `src/nodes/` | Atomic node implementations and unit tests (`<Name>Node` + `<Name>Outcome`). |
+| `src/guides/` | The `azk help` Markdown text, compiled into the binary. |
+| `spec.md` | Plain-language specification for the graph. |
 | `notes/` | This project's own Zettelkasten. |
 
-The unit of reuse is the node, not the graph position. For example, `embed` is wired into four walks, and so are `write_note`, `index_upsert`, `exists_check`, `create_links` and `usage`: each has one implementation shared by every walk that uses it.
-
-Splitting the walks per verb lets each walk's `State` hold exactly the fields that verb needs. A single routing walk would have had one `State` with every verb's fields optional. `src/main.rs` is therefore a plain dispatcher rather than a walk, because picking a verb is a one-off lookup, not a state transition, so it has no spec.
+The unit of reuse is the node, not the graph position. For example, `EmbedNode` is written once in `src/nodes/embed.rs` and wired into four positions (`SearchEmbed`, `CreateEmbed`, `UpdateEmbed`, `ReindexEmbed`) with each position's own successor.
 
 ## Development
 
-azk is an [Ambler](https://github.com/argenkiwi/ambler-rs) project: nodes, walks and utilities are created with the Ambler CLI (run through the `xtask` crate as `cargo ambler`) and built test-first.
-
 ```bash
-cargo ambler help                            # conventions and guides
-cargo ambler node <name> …                   # add a node
-cargo ambler walk <name> … --no-runner       # wire nodes into a verb walk
-cargo ambler check                           # conventions, fmt, clippy, tests
-cargo run -- search "query"                  # run the CLI locally
+cargo test                         # run unit and full-graph tests
+cargo clippy --all-targets         # lint check
+cargo fmt --check                  # formatting check
+cargo run -- search "query"        # run the CLI locally
 ```
 
 > [!CAUTION]
 > `cargo run` reads and writes `notes/` and `.azk/` in the current directory. Run it from a scratch directory unless you mean to change this repo's own notes.
 
-[`AGENTS.md`](AGENTS.md) holds the instructions for coding agents, including where azk departs from what `cargo ambler` generates (shared capability traits instead of per-node utils, `testing::Fake`, `impl_has!`). The [`ambler`](.agents/skills/ambler/SKILL.md) skill, linked into `.claude/skills`, points agents at `cargo ambler`.
+[`AGENTS.md`](AGENTS.md) holds the instructions for coding agents working in this repository.

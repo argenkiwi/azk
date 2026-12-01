@@ -1,54 +1,42 @@
-use crate::Node;
+use anda::Node;
+
 use crate::model::Link;
-use crate::nodes::{HasNote, StoreError};
-use crate::utils::Index;
+use crate::nodes::fail;
+use crate::ports::{Console, Index};
+use crate::state::State;
+
+/// Where [`ReplaceLinksNode`] leaves the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReplaceLinksOutcome {
+    Replaced,
+    /// The index rejected the links; the error was printed.
+    Failed,
+}
 
 /// Rebuilds the current `reindex` note's outgoing links from its own frontmatter, changed or not,
 /// so a hand-edit that only touched links is still picked up.
-#[derive(Clone, Debug, Default)]
-pub struct ReplaceLinks<U> {
-    utils: U,
-}
+pub struct ReplaceLinksNode;
 
-impl<U> ReplaceLinks<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Index + Console> Node<State, E> for ReplaceLinksNode {
+    type Outcome = ReplaceLinksOutcome;
 
-impl<S, U> Node<S> for ReplaceLinks<U>
-where
-    S: HasNote + Send,
-    U: Index + Sync,
-{
-    type Outcome = ();
-    type Error = StoreError;
-
-    async fn run(&self, state: &mut S) -> Result<(), StoreError> {
-        if let Some(note) = state.note() {
+    fn run(&mut self, mut state: State, env: &mut E) -> (State, ReplaceLinksOutcome) {
+        if let Some(note) = &state.note {
             let links: Vec<Link> = note.links.iter().map(Link::from).collect();
-            self.utils
-                .replace_links(&note.id, &links)
-                .map_err(StoreError)?;
+            if let Err(e) = env.replace_links(&note.id, &links) {
+                fail(env, &mut state, e);
+                return (state, ReplaceLinksOutcome::Failed);
+            }
         }
-        Ok(())
+        (state, ReplaceLinksOutcome::Replaced)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
+    use crate::env::{ScriptedEnv, note};
     use crate::model::{GraphLink, Note, NoteLink};
-    use crate::testing::{Fake, note};
-
-    #[derive(Default)]
-    struct State {
-        note: Option<Note>,
-    }
-
-    impl_has!(State: note);
 
     fn graph(from: &str, to: &str) -> GraphLink {
         GraphLink {
@@ -67,55 +55,55 @@ mod tests {
         a
     }
 
-    fn with_stale_link(fake: Fake) -> Fake {
+    fn with_stale_link() -> ScriptedEnv {
+        let mut env = ScriptedEnv::default();
         let stale = Link {
             to_id: "gone".into(),
             relation: "r".into(),
         };
-        (&fake).add_links("a", &[stale]).unwrap();
-        fake
+        env.add_links("a", &[stale]).unwrap();
+        env
     }
 
-    #[tokio::test]
-    async fn replaces_the_outgoing_links_with_the_frontmatter_ones() {
-        let fake = with_stale_link(Fake::default());
-        let mut state = State {
+    #[test]
+    fn replaces_the_outgoing_links_with_the_frontmatter_ones() {
+        let mut env = with_stale_link();
+        let state = State {
             note: Some(linked_note()),
+            ..State::default()
         };
 
-        ReplaceLinks::with_utils(&fake)
-            .run(&mut state)
-            .await
-            .unwrap();
+        let (_, outcome) = ReplaceLinksNode.run(state, &mut env);
 
-        assert_eq!(*fake.links.lock().unwrap(), [graph("a", "b")]);
+        assert_eq!(outcome, ReplaceLinksOutcome::Replaced);
+        assert_eq!(env.links, [graph("a", "b")]);
     }
 
-    #[tokio::test]
-    async fn does_nothing_without_a_note() {
-        let fake = with_stale_link(Fake::default());
-        let mut state = State::default();
+    #[test]
+    fn does_nothing_without_a_note() {
+        let mut env = with_stale_link();
 
-        ReplaceLinks::with_utils(&fake)
-            .run(&mut state)
-            .await
-            .unwrap();
+        let (_, outcome) = ReplaceLinksNode.run(State::default(), &mut env);
 
-        assert_eq!(*fake.links.lock().unwrap(), [graph("a", "gone")]);
+        assert_eq!(outcome, ReplaceLinksOutcome::Replaced);
+        assert_eq!(env.links, [graph("a", "gone")]);
     }
 
-    #[tokio::test]
-    async fn fails_when_the_index_rejects_the_links() {
-        let fake = Fake {
+    #[test]
+    fn fails_when_the_index_rejects_the_links() {
+        let mut env = ScriptedEnv {
             fail_index: true,
-            ..Fake::default()
+            ..ScriptedEnv::default()
         };
-        let mut state = State {
+        let state = State {
             note: Some(linked_note()),
+            ..State::default()
         };
 
-        let result = ReplaceLinks::with_utils(&fake).run(&mut state).await;
+        let (state, outcome) = ReplaceLinksNode.run(state, &mut env);
 
-        assert_eq!(result.unwrap_err().0, "index is broken");
+        assert_eq!(outcome, ReplaceLinksOutcome::Failed);
+        assert_eq!(state.error.as_deref(), Some("index is broken"));
+        assert_eq!(env.printed_json()["error"], "index is broken");
     }
 }

@@ -1,68 +1,51 @@
-use crate::Node;
-use crate::nodes::{HasTopic, guide};
-use crate::utils::Out;
-use std::convert::Infallible;
+use anda::Node;
+
+use crate::nodes::guide;
+use crate::ports::Console;
+use crate::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HelpPrintOutcome {
+    Done,
+}
 
 /// Prints the resolved `help` guide as plain text. Terminal.
-#[derive(Clone, Debug, Default)]
-pub struct HelpPrint<U> {
-    utils: U,
-}
+pub struct HelpPrintNode;
 
-impl<U> HelpPrint<U> {
-    #[must_use]
-    pub fn with_utils(utils: U) -> Self {
-        Self { utils }
-    }
-}
+impl<E: Console> Node<State, E> for HelpPrintNode {
+    type Outcome = HelpPrintOutcome;
 
-impl<S, U> Node<S> for HelpPrint<U>
-where
-    S: HasTopic + Send,
-    U: Out + Sync,
-{
-    type Outcome = ();
-    type Error = Infallible;
-
-    async fn run(&self, state: &mut S) -> Result<(), Infallible> {
-        if let Some(text) = guide(state.topic()) {
-            self.utils.print(text.trim_end());
+    fn run(&mut self, state: State, env: &mut E) -> (State, HelpPrintOutcome) {
+        if let Some(text) = guide(&state.topic) {
+            env.write_line(text.trim_end());
         }
-        Ok(())
+        (state, HelpPrintOutcome::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::impl_has;
-    use crate::testing::Fake;
+    use crate::env::ScriptedEnv;
 
-    #[derive(Default)]
-    struct State {
-        topic: String,
-    }
-
-    impl_has!(State: topic);
-
-    async fn print(topic: &str) -> Vec<String> {
-        let fake = Fake::default();
-        let mut state = State {
+    fn print(topic: &str) -> Vec<String> {
+        let mut env = ScriptedEnv::default();
+        let state = State {
             topic: topic.into(),
+            ..State::default()
         };
-        let Ok(()) = HelpPrint::with_utils(&fake).run(&mut state).await;
-        fake.printed()
+        let (_, outcome) = HelpPrintNode.run(state, &mut env);
+        assert_eq!(outcome, HelpPrintOutcome::Done);
+        env.printed
     }
 
-    #[tokio::test]
-    async fn prints_the_guide_without_trailing_whitespace() {
-        let printed = print("get").await;
-
-        assert_eq!(printed, [guide("get").unwrap().trim_end()]);
+    #[test]
+    fn prints_the_guide_without_trailing_whitespace() {
+        assert_eq!(print("get"), [guide("get").unwrap().trim_end()]);
     }
 
-    #[tokio::test]
-    async fn prints_nothing_for_an_unknown_topic() {
-        assert!(print("nope").await.is_empty());
+    #[test]
+    fn prints_nothing_for_an_unknown_topic() {
+        assert!(print("nope").is_empty());
     }
 }
