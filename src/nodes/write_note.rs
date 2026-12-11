@@ -5,7 +5,7 @@ use crate::ports::{Console, NoteStore};
 use crate::state::State;
 
 /// Where [`WriteNoteNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum WriteNoteOutcome {
     Written,
     /// The write failed; the error was printed.

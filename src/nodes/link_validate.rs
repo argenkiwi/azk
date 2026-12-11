@@ -6,7 +6,7 @@ use crate::ports::{Console, NoteStore};
 use crate::state::State;
 
 /// Where [`LinkValidateNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum LinkValidateOutcome {
     Valid,
     /// An end of the link is missing; the error was printed.

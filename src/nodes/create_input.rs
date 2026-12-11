@@ -6,7 +6,7 @@ use crate::ports::Stdin;
 use crate::state::State;
 
 /// Where [`CreateInputNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum CreateInputOutcome {
     Valid,
     /// Malformed JSON, or no `title` or `body`; the usage message is queued.

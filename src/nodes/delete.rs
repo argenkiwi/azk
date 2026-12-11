@@ -5,7 +5,7 @@ use crate::nodes::{fail, print_json};
 use crate::ports::{Console, Index, NoteStore};
 use crate::state::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum DeleteOutcome {
     Done,
     Failed,

@@ -2,7 +2,7 @@ use anda::Node;
 
 use crate::state::{State, Verb};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum DispatchOutcome {
     Search,
     Create,

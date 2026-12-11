@@ -3,7 +3,7 @@ use anda::Node;
 use crate::state::State;
 
 /// Where [`ReindexNextNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum ReindexNextOutcome {
     Note,
     Done,

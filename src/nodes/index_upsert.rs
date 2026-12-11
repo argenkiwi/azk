@@ -5,7 +5,7 @@ use crate::ports::{Console, Index};
 use crate::state::State;
 
 /// Where [`IndexUpsertNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum IndexUpsertOutcome {
     Indexed,
     /// The index rejected the note; the error was printed.

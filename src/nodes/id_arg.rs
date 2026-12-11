@@ -3,7 +3,7 @@ use anda::Node;
 use crate::state::State;
 
 /// Where [`IdArgNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum IdArgOutcome {
     /// An id was given and is now in the state.
     Given,

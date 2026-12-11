@@ -5,7 +5,7 @@ use crate::ports::{Console, Index};
 use crate::state::State;
 
 /// Where [`PruneOrphansNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum PruneOrphansOutcome {
     Pruned,
     /// The index rejected the prune; the error was printed.

@@ -6,7 +6,7 @@ use crate::ports::{Console, Index, NoteStore};
 use crate::state::State;
 
 /// Where [`DetectChangeNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum DetectChangeOutcome {
     Read,
     /// The file vanished between listing and reading.

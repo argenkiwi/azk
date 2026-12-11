@@ -4,7 +4,7 @@ use crate::nodes::{guide, verbs};
 use crate::state::State;
 
 /// Where [`HelpInputNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum HelpInputOutcome {
     Known,
     /// A verb azk doesn't have; the usage message is queued.

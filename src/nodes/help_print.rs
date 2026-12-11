@@ -4,7 +4,7 @@ use crate::nodes::guide;
 use crate::ports::Console;
 use crate::state::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum HelpPrintOutcome {
     Done,
 }

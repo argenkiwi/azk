@@ -6,7 +6,7 @@ use crate::state::State;
 pub const DEFAULT_LIMIT: usize = 5;
 
 /// Where [`SearchInputNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum SearchInputOutcome {
     Given,
     /// No query; the usage message is queued.

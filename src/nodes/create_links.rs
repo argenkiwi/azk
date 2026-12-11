@@ -5,7 +5,7 @@ use crate::ports::{Console, Index};
 use crate::state::State;
 
 /// Where [`CreateLinksNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum CreateLinksOutcome {
     /// Recorded, or there was nothing to record.
     Recorded,

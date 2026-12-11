@@ -6,7 +6,7 @@ use crate::ports::{Console, Index};
 use crate::state::State;
 
 /// Where [`ReplaceLinksNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum ReplaceLinksOutcome {
     Replaced,
     /// The index rejected the links; the error was printed.

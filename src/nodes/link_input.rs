@@ -3,7 +3,7 @@ use anda::Node;
 use crate::state::State;
 
 /// Where [`LinkInputNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum LinkInputOutcome {
     Given,
     /// Fewer than three arguments; the usage message is queued.

@@ -5,7 +5,7 @@ use crate::ports::{Console, Index};
 use crate::state::State;
 
 /// Where [`SearchSemanticNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum SearchSemanticOutcome {
     Done,
     /// The index could not be read; the error was printed.

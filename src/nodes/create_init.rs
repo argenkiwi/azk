@@ -4,7 +4,7 @@ use crate::model::{Note, NoteLink};
 use crate::ports::Clock;
 use crate::state::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum CreateInitOutcome {
     Done,
 }

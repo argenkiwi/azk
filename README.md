@@ -2,7 +2,7 @@
 
 A Zettelkasten CLI for coding agents. `azk` gives an AI coding assistant a durable, searchable note store so design decisions, constraints, and gotchas compound across sessions instead of being rediscovered every time.
 
-It's written in Rust on the [anda](https://github.com/argenkiwi/anda) state-machine architecture. All eight verbs (`search`, `create`, `get`, `update`, `delete`, `link`, `reindex`, `help`) are wired into a single typed `anda::Graph` in `src/main.rs`.
+It's written in Rust on the [anda](https://github.com/argenkiwi/anda) state-machine architecture. All eight verbs (`search`, `create`, `get`, `update`, `delete`, `link`, `reindex`, `help`) are wired into a single typed `anda::Graph` in `src/graph.rs`.
 
 ## How it works
 
@@ -108,20 +108,22 @@ Both variables are read from the process environment only: azk does not load a `
 `azk` uses the [`anda`](https://github.com/argenkiwi/anda) graph engine:
 
 - **`Node<State, E>`**: each node takes `(State, &mut E)` and returns `(State, Outcome)` where `Outcome` is a node-specific enum. Nodes never name their successors.
-- **`Graph<State, E, Id>`**: `src/main.rs` declares `enum Id` for every node position and `fn node(id: Id) -> Routed<State, E, Id>`, mapping every outcome to `Next::To(next)` or `Next::End` via exhaustive `match` expressions.
+- **`Graph<State, E, Id>`**: `src/graph.rs` declares `enum Id` for every node position and `fn node(id: Id) -> Routed<State, E, Id>`, mapping every outcome to `Next::To(next)` or `Next::End` via exhaustive `match` expressions.
 
 Because every router `match` has no wildcard arm, an unwired outcome is a compile error rather than a runtime surprise.
 
 | Path | Holds |
 |---|---|
-| `src/main.rs` | Entry point, `Id` enum, graph wiring, exit-code mapping, and full-graph tests. |
+| `src/main.rs` | Thin entry point: builds the environment and runs the graph. |
+| `src/lib.rs` | Module declarations and public re-exports. |
+| `src/graph.rs` | `Id` enum, graph wiring, exit-code mapping, and full-graph tests. |
 | `src/state.rs` | `Verb` and the shared `State` passed across nodes. |
 | `src/model.rs` | Domain structs (`Note`, `NoteLink`, `Link`, `GraphLink`, `Hit`) and `body_hash`. |
 | `src/ports/` | Narrow effect traits (`Console`, `Stdin`, `Clock`, `NoteStore`, `Embedder`, `Index`). |
 | `src/env/` | `SystemEnv` (terminal, `notes/`, `.azk/azk.db`, Ollama HTTP) and `ScriptedEnv` for tests. |
 | `src/nodes/` | Atomic node implementations and unit tests (`<Name>Node` + `<Name>Outcome`). |
 | `src/guides/` | The `azk help` Markdown text, compiled into the binary. |
-| `spec.md` | Plain-language specification for the graph. |
+| `SPECS.md` | Plain-language specification for the graph. |
 | `notes/` | This project's own Zettelkasten. |
 
 The unit of reuse is the node, not the graph position. For example, `EmbedNode` is written once in `src/nodes/embed.rs` and wired into four positions (`SearchEmbed`, `CreateEmbed`, `UpdateEmbed`, `ReindexEmbed`) with each position's own successor.

@@ -5,7 +5,7 @@ use crate::ports::{Console, NoteStore};
 use crate::state::State;
 
 /// Where [`ExistsCheckNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum ExistsCheckOutcome {
     /// The note was read and is now in the state.
     Found,

@@ -5,7 +5,7 @@ use crate::ports::{Console, NoteStore};
 use crate::state::State;
 
 /// Where [`ReindexListNode`] leaves the graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum ReindexListOutcome {
     Listed,
     /// The notes directory could not be read; the error was printed.

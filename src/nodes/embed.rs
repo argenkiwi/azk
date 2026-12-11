@@ -3,7 +3,7 @@ use anda::Node;
 use crate::ports::Embedder;
 use crate::state::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, anda::Outcome)]
 pub enum EmbedOutcome {
     Done,
 }
